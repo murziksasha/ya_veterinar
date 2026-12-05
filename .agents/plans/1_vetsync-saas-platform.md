@@ -1,4 +1,7 @@
 # Grill: VetSync SaaS platform for veterinary clinics
+
+> Обновление (декабрь 2026): VetSync полностью бесплатный. Подписки, тарифы и пробный период удалены; пункты о ценах ниже неактуальны. См. `DOCUMENTATION/audit/FIX_PLAN.md`.
+
 Date: 2026-10-11
 
 ## Intent

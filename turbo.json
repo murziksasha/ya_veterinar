@@ -26,5 +26,6 @@
       "cache": false
     },
     "lint": {}
-  }
+  },
+  "agentGuidance": false
 }

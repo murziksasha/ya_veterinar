@@ -1,6 +1,7 @@
-# Documentation
+# Документация
 
-| Topic | File |
+| Тема | Файл |
 | --- | --- |
-| Local run | `DEVELOPMENT.md` |
-| Layout, tenancy, and modules | `ARCHITECTURE.md` |
+| Запуск, переменные окружения, миграции, деплой | `DEVELOPMENT.md` |
+| Устройство, арендаторы, роли, безопасность, модули | `ARCHITECTURE.md` |
+| План исправлений по аудиту (декабрь 2026) | `audit/FIX_PLAN.md` |
