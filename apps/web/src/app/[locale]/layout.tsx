@@ -17,16 +17,7 @@ export default async function LocaleLayout({
 
   return (
     <html lang={locale}>
-      <body
-        style={{
-          margin: 0,
-          fontFamily: "Segoe UI, sans-serif",
-          background: "#f8fafc",
-          color: "#0f172a",
-        }}
-      >
-        {children}
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

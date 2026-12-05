@@ -1,17 +1,20 @@
 import { Body, Controller, Get, Param, Post } from "@nestjs/common";
-import { ClinicService } from "./clinic.service";
+import { RULES, RateLimit } from "../common/rate-limit";
+import { PublicService } from "./public.service";
 
 @Controller("public/clinics")
 export class PublicClinicController {
-  constructor(private readonly clinic: ClinicService) {}
+  constructor(private readonly publicService: PublicService) {}
 
   @Get(":slug")
+  @RateLimit(RULES.publicRead)
   clinicBySlug(@Param("slug") slug: string) {
-    return this.clinic.publicClinic(slug);
+    return this.publicService.publicClinic(slug);
   }
 
   @Post(":slug/appointments")
+  @RateLimit(RULES.publicBook)
   book(@Param("slug") slug: string, @Body() body: unknown) {
-    return this.clinic.publicBook(slug, body);
+    return this.publicService.book(slug, body);
   }
 }

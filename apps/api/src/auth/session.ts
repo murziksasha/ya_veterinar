@@ -1,33 +1,28 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { SESSION_COOKIE } from "@vetsync/shared";
+import { secureCookies, sessionSecret } from "../config/env";
 
 type CookieResponse = {
   setHeader(name: string, value: string): void;
 };
 
-const TTL_SECONDS = 60 * 60 * 24 * 14;
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
+/** Signed cookie claims. `sid` points at a Session row, so the server can revoke it. */
 export type SessionClaims = {
+  sid: string;
   sub: string;
   tenantId: string;
   exp: number;
 };
 
-function secret(): string {
-  const value = process.env.SESSION_SECRET;
-  if (!value) {
-    throw new Error("SESSION_SECRET is required");
-  }
-  return value;
-}
-
 function sign(body: string): string {
-  return createHmac("sha256", secret()).update(body).digest("base64url");
+  return createHmac("sha256", sessionSecret()).update(body).digest("base64url");
 }
 
-export function issueSession(userId: string, tenantId: string): string {
+export function issueSession(sessionId: string, userId: string, tenantId: string, expiresAt: Date): string {
   const body = Buffer.from(
-    JSON.stringify({ sub: userId, tenantId, exp: Math.floor(Date.now() / 1000) + TTL_SECONDS }),
+    JSON.stringify({ sid: sessionId, sub: userId, tenantId, exp: Math.floor(expiresAt.getTime() / 1000) }),
   ).toString("base64url");
   return `${body}.${sign(body)}`;
 }
@@ -41,19 +36,23 @@ export function readSession(token: string | undefined): SessionClaims | undefine
     return undefined;
   }
   const body = token.slice(0, dot);
-  const mac = token.slice(dot + 1);
-  const expected = sign(body);
-  const actualBuf = Buffer.from(mac);
-  const expectedBuf = Buffer.from(expected);
+  const actualBuf = Buffer.from(token.slice(dot + 1));
+  const expectedBuf = Buffer.from(sign(body));
   if (actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) {
     return undefined;
   }
   try {
-    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as SessionClaims;
-    if (!parsed.sub || !parsed.tenantId || parsed.exp * 1000 < Date.now()) {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Partial<SessionClaims>;
+    if (
+      typeof parsed.sid !== "string" ||
+      typeof parsed.sub !== "string" ||
+      typeof parsed.tenantId !== "string" ||
+      typeof parsed.exp !== "number" ||
+      parsed.exp * 1000 < Date.now()
+    ) {
       return undefined;
     }
-    return parsed;
+    return parsed as SessionClaims;
   } catch {
     return undefined;
   }
@@ -73,12 +72,12 @@ export function sessionCookieHeader(cookieHeader: string | undefined): string | 
 }
 
 function cookie(value: string, maxAge: number): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  const secure = secureCookies() ? "; Secure" : "";
   return `${SESSION_COOKIE}=${value}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
 export function setSessionCookie(res: CookieResponse, token: string): void {
-  res.setHeader("Set-Cookie", cookie(token, TTL_SECONDS));
+  res.setHeader("Set-Cookie", cookie(token, SESSION_TTL_SECONDS));
 }
 
 export function clearSessionCookie(res: CookieResponse): void {

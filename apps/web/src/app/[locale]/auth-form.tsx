@@ -2,13 +2,7 @@
 
 import type { Locale } from "@vetsync/shared";
 import { useId, useState, type FormEvent } from "react";
-import { t } from "@/i18n/messages";
-
-const errors: Record<string, "invalidInput" | "emailTaken" | "invalidCredentials"> = {
-  invalid_input: "invalidInput",
-  email_taken: "emailTaken",
-  invalid_credentials: "invalidCredentials",
-};
+import { errorText, t } from "@/i18n/messages";
 
 export function AuthForm({
   locale,
@@ -43,14 +37,13 @@ export function AuthForm({
       });
     } catch {
       setPending(false);
-      setError(t(locale, "requestFailed"));
+      setError(errorText(locale, "network"));
       return;
     }
     setPending(false);
     if (!response.ok) {
       const body = (await response.json().catch(() => undefined)) as { message?: string } | undefined;
-      const key = errors[body?.message ?? ""];
-      setError(t(locale, key ?? "requestFailed"));
+      setError(errorText(locale, body?.message));
       return;
     }
     window.location.href = `/${locale}/app`;

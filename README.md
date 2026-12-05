@@ -1,21 +1,44 @@
 # VetSync
 
-Monorepo for the VetSync clinic workspace.
+Бесплатное рабочее место ветеринарной клиники: клиенты и пациенты, медкарта, прививки, расписание, склад, счета владельцам животных, отчёты и онлайн-запись. Подписок, тарифов и пробного периода нет — все функции доступны каждой клинике.
 
-- `apps/api` — NestJS + Prisma
-- `apps/web` — Next.js App Router (Ukrainian and English)
-- `packages/shared` — types shared by the API and the web app
+Монорепозиторий (Turborepo, npm workspaces):
 
-## Run locally
+- `apps/api` — NestJS + Prisma + PostgreSQL (RLS по клиникам)
+- `apps/web` — Next.js App Router, интерфейс на украинском и английском
+- `packages/shared` — типы, роли и права, общие для API и web
 
-1. `npm run docker:up` builds and starts Postgres, the API, and the web app.
-2. For a local Node process instead, copy `.env.example` to `apps/api/.env`, start only Postgres, then `npm install`, `npm run db:generate`, `npm run db:migrate`, and `npm run dev`.
+## Быстрый старт (Docker)
 
-API: http://localhost:4000/health  
-Web: http://localhost:3000 (redirects to `/uk`)
+```bash
+cp .env.example .env
+# заполните POSTGRES_PASSWORD, APP_DB_PASSWORD, SESSION_SECRET:
+#   openssl rand -hex 24      # пароли БД
+#   openssl rand -base64 48   # SESSION_SECRET
+npm run docker:up
+```
 
-PostgreSQL row-level security is on for clinic tables. The API logs in as `vetsync_app` and reads tenant tables through `PrismaService.withTenant`.
+Compose не стартует без этих трёх значений. Сервис `migrate` применяет миграции и задаёт пароль роли `vetsync_app`, после чего запускаются API и web.
 
-The workspace covers staff sign-in, clients and patients, medical records, vaccinations, a visit board (scheduled, done, cancelled) with print, inventory, subscription billing (trial, basic 500 UAH, pro 1000 UAH), Stripe, LiqPay, and Monobank payment payloads, Checkbox and pRRO.ua fiscal payloads, Telegram, SMS, email, and push notifications, manual and analyzer diagnostics, a clinic report, and public booking at `/uk/book/{slug}`.
+- Web: http://localhost:3000 (перенаправляет на `/uk`)
+- API: http://127.0.0.1:4000/health (только с этой машины)
+- Онлайн-запись клиники: `/uk/book/{slug}` (ссылка есть на главной рабочего места)
 
-`npm test` runs the API suite. Coverage for `apps/api/src` is gated at 99%.
+## Локальная разработка без Docker для Node
+
+См. [`DOCUMENTATION/DEVELOPMENT.md`](DOCUMENTATION/DEVELOPMENT.md).
+
+## Проверки
+
+```bash
+npm run lint
+npm run typecheck
+npm test        # API (Jest, нужна БД, покрытие ≥ 99%) и web (Vitest)
+npm run build
+```
+
+## Документация
+
+- [`DOCUMENTATION/ARCHITECTURE.md`](DOCUMENTATION/ARCHITECTURE.md) — устройство, роли, безопасность
+- [`DOCUMENTATION/DEVELOPMENT.md`](DOCUMENTATION/DEVELOPMENT.md) — запуск, переменные окружения, миграции, деплой
+- [`DOCUMENTATION/audit/FIX_PLAN.md`](DOCUMENTATION/audit/FIX_PLAN.md) — план исправлений по аудиту декабря 2026 и их статус

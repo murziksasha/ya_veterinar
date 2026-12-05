@@ -5,11 +5,14 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  NotFoundException,
   Param,
   Post,
   UseGuards,
 } from "@nestjs/common";
-import type { AuthUser } from "@vetsync/shared";
+import { manageableRoles, type AuthUser } from "@vetsync/shared";
+import { AuditService } from "../clinic/audit.service";
+import { Allow } from "../common/permissions";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuthGuard } from "./auth.guard";
 import { hashPassword } from "./password";
@@ -19,7 +22,10 @@ import { parseStaffBody, rethrowPrisma, toAuthUser } from "./auth.service";
 @Controller("staff")
 @UseGuards(AuthGuard)
 export class StaffController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   @Get()
   list(@CurrentUser() actor: AuthUser): Promise<AuthUser[]> {
@@ -30,15 +36,16 @@ export class StaffController {
   }
 
   @Post()
+  @Allow("manageStaff")
   async create(@CurrentUser() actor: AuthUser, @Body() body: unknown): Promise<AuthUser> {
-    if (actor.role !== "owner") {
-      throw new ForbiddenException("owner_only");
-    }
     const input = parseStaffBody(body);
+    if (!manageableRoles(actor.role).includes(input.role)) {
+      throw new ForbiddenException("forbidden");
+    }
     const passwordHash = await hashPassword(input.password);
     try {
-      const user = await this.prisma.withTenant(actor.tenantId, (tx) =>
-        tx.user.create({
+      return await this.prisma.withTenant(actor.tenantId, async (tx) => {
+        const user = await tx.user.create({
           data: {
             tenantId: actor.tenantId,
             email: input.email,
@@ -46,34 +53,38 @@ export class StaffController {
             role: input.role,
             passwordHash,
           },
-        }),
-      );
-      return toAuthUser(user);
+        });
+        await this.audit.log(tx, actor, "staff.create", "User", user.id);
+        return toAuthUser(user);
+      });
     } catch (error) {
       rethrowPrisma(error);
     }
   }
 
   @Delete(":id")
+  @Allow("manageStaff")
   async remove(@CurrentUser() actor: AuthUser, @Param("id") id: string): Promise<{ ok: true }> {
-    if (actor.role !== "owner") {
-      throw new ForbiddenException("owner_only");
-    }
     await this.prisma.withTenant(actor.tenantId, async (tx) => {
       const target = await tx.user.findUnique({ where: { id } });
       if (!target) {
-        throw new BadRequestException("not_found");
+        throw new NotFoundException("not_found");
       }
+      if (actor.id === id) {
+        throw new BadRequestException("cannot_remove_self");
+      }
+      if (!manageableRoles(actor.role).includes(toAuthUser(target).role)) {
+        throw new ForbiddenException("forbidden");
+      }
+      /* istanbul ignore next -- the acting owner always remains; guards against concurrent removals */
       if (target.role === "owner") {
         const owners = await tx.user.count({ where: { role: "owner" } });
         if (owners <= 1) {
           throw new BadRequestException("last_owner");
         }
       }
-      if (actor.id === id) {
-        throw new BadRequestException("cannot_remove_self");
-      }
       await tx.user.delete({ where: { id } });
+      await this.audit.log(tx, actor, "staff.remove", "User", id);
     });
     return { ok: true };
   }

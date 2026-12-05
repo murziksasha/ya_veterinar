@@ -1,55 +1,89 @@
-# Architecture
+# Архитектура
 
-Turborepo npm workspaces.
+VetSync — бесплатный продукт. В коде и схеме БД нет подписок, тарифов, пробного периода и блокировки «только чтение»: каждая зарегистрированная клиника пользуется всеми модулями без ограничений. Счета (`Invoice`) — это счета клиники владельцам животных, а не оплата сервиса.
 
-- `packages/shared` compiles to `dist` and is a dependency of both apps. Turbo builds it before the apps.
-- `apps/api` owns the Prisma schema. Clinic rows are `Tenant`. Staff rows are `User` with a required `tenantId`.
-- RLS is forced on tenant tables. A policy allows a row when `app.tenant_id` equals the tenant key, or when `app.bypass_rls` is `on`. The API sets only `app.tenant_id`, and only inside `PrismaService.withTenant` (registration sets it in the same transaction as the insert).
-- The API connects as `vetsync_app` (`DATABASE_URL`). Migrations connect as the database owner (`DIRECT_URL`). The owner is a superuser in local Compose and bypasses RLS, so application queries must not use that login.
-- `apps/web` is the clinic workspace (PWA manifest, locales `uk` and `en`). It is not a marketing site. `/` redirects to `/uk`. The browser calls the API through the Next rewrite `/v1/*`. Locale middleware does not rewrite `/v1`.
+## Монорепозиторий
 
-## Identity
+Turborepo, npm workspaces.
 
-Sign-in is email and password. `User.email` is unique. The session cookie is `vetsync_session` (httpOnly, 14 days). Login looks up the account with `auth_find_user_by_email`, a `SECURITY DEFINER` function, because the clinic id is not known yet. Registration generates the tenant id and slug, sets `app.tenant_id`, then inserts `Tenant` and the owner `User`. A new clinic is on the `trial` plan for 14 days.
+- `packages/shared` собирается в `dist` и подключается обоими приложениями; Turbo собирает его первым. Здесь роли (`STAFF_ROLES`), права (`PERMISSIONS`, `can`, `manageableRoles`), перечисления (статусы, способы оплаты, виды животных), коды ошибок и формы ответов API.
+- `apps/api` — NestJS, владеет схемой Prisma. Клиника — строка `Tenant`, сотрудник — `User` с обязательным `tenantId`.
+- `apps/web` — Next.js App Router, локали `uk` и `en`. Браузер обращается к API через route handler `/v1/*`, который проксирует запросы на `API_PROXY_TARGET`.
 
-Staff roles are `owner`, `veterinarian`, and `assistant`. `GET /staff` lists the clinic. `POST /staff` and `DELETE /staff/:id` are owner-only. The signed-in owner cannot delete their own row, and the last owner cannot be removed.
+## Арендаторы и RLS
 
-When the trial end is in the past and the plan is still `trial`, clinical writes return `subscription_inactive`. Billing stays available.
+- Для всех клинических таблиц включён и принудительно применяется RLS. Политика пропускает строку, только если `tenantId` совпадает с `current_setting('app.tenant_id')`.
+- API выставляет `app.tenant_id` только внутри транзакции `PrismaService.withTenant` (регистрация — в той же транзакции, где создаётся клиника).
+- Обходного флага больше нет: миграция `20261205120000_free_version_security` убрала из политик ветку `app.bypass_rls`, которую могла выставить любая сессия. Тест проверяет, что `vetsync_app` не видит чужие строки даже после `SET app.bypass_rls = on`.
+- API подключается как `vetsync_app` (`DATABASE_URL`, `NOSUPERUSER NOBYPASSRLS`). Миграции и `db:setup` подключаются как владелец БД (`DIRECT_URL`). Для обслуживания по всем клиникам (бэкапы, поддержка) используйте отдельную роль с атрибутом `BYPASSRLS`, а не приложение.
+- Вход по email ищет пользователя через `SECURITY DEFINER`-функцию `auth_find_user_by_email` (клиника ещё неизвестна). Публичная страница записи получает клинику через `public_clinic_by_slug`, которая возвращает только `id`, `name`, `slug`; наружу уходят только `name` и `slug`.
 
-## Thirteen modules
+## Аутентификация и сессии
 
-| Module | Routes |
+- Вход по email и паролю (scrypt). Регистрация создаёт клинику (slug = транслитерация названия + случайный суффикс) и владельца.
+- Cookie `vetsync_session`: `HttpOnly`, `SameSite=Lax`, `Secure` в production, срок 7 дней. Подписана HMAC ключом `SESSION_SECRET` и ссылается на строку `Session`.
+- API не стартует без `SESSION_SECRET` длиной от 32 символов; известные слабые значения (`dev-only-change-me` и т. п.) отклоняются.
+- `POST /auth/logout` отзывает текущую сессию, `POST /auth/logout-all` — все сессии пользователя. Роль читается из `User` на каждый запрос, поэтому смена роли или удаление сотрудника действует сразу.
+
+## Роли и права
+
+Роли: `owner` (владелец), `admin` (администратор), `veterinarian` (врач), `assistant` (ассистент/регистратура). Права описаны в `packages/shared` (`PERMISSIONS`) и проверяются декоратором `@Allow(...)` в `AuthGuard` на каждом эндпоинте; web использует ту же таблицу, чтобы скрывать недоступные действия.
+
+| Право | owner | admin | veterinarian | assistant |
+| --- | :-: | :-: | :-: | :-: |
+| Чтение клиентов, пациентов, расписания, склада, счетов (`read`) | ✓ | ✓ | ✓ | ✓ |
+| Создание и правка клиентов и пациентов (`crmWrite`) | ✓ | ✓ | ✓ | ✓ |
+| Архивирование клиентов, пациентов, позиций склада (`archive`) | ✓ | ✓ | | |
+| Медзаписи, прививки, исследования (`medicalWrite`) | ✓ | | ✓ | |
+| Визиты (`schedule`) | ✓ | ✓ | ✓ | ✓ |
+| Новые позиции склада (`inventoryManage`) | ✓ | ✓ | | |
+| Приход и списание (`inventoryMove`) | ✓ | ✓ | ✓ | ✓ |
+| Выставление счёта (`invoiceCreate`) | ✓ | ✓ | ✓ | ✓ |
+| Приём оплаты (`invoicePay`) | ✓ | ✓ | ✓ | ✓ |
+| Аннулирование счёта (`invoiceVoid`) | ✓ | ✓ | | |
+| Фискальный чек (`fiscal`) | ✓ | ✓ | | ✓ |
+| Уведомления клиентам (`notify`) | ✓ | ✓ | | ✓ |
+| Отчёт с выручкой (`reports`) | ✓ | ✓ | | |
+| Управление сотрудниками (`manageStaff`) | ✓ | ✓ (только врачи и ассистенты) | | |
+| Журнал действий (`auditRead`) | ✓ | ✓ | | |
+
+Нельзя удалить себя и последнего владельца. Список сотрудников (`GET /staff`) доступен всем, чтобы выбрать врача для визита.
+
+## Защита API
+
+- Ограничение частоты (в памяти процесса, по IP клиента): вход 20 за 10 мин, регистрация 5 в час, публичное чтение 120 в минуту, публичная запись 5 за 10 мин. Плюс 5 неудачных входов на email за 15 мин и 30 онлайн-записей на клинику в час. Ответ — 429 с `Retry-After`. При нескольких экземплярах API счётчики нужно вынести в Redis.
+- IP клиента берётся из `X-Forwarded-For` только от доверенных прокси (`TRUST_PROXY`, по умолчанию loopback и частные сети). Next-прокси передаёт адрес клиента с учётом `TRUSTED_PROXY_HOPS`. Если web открыт в интернет без reverse proxy, клиент может подменить свой IP для лимитов по IP; лимиты по email и клинике при этом продолжают работать. В production ставьте nginx/Caddy перед web.
+- `helmet` в API; CSP, `X-Frame-Options: DENY`, HSTS (production) и другие заголовки в Next.
+- Изменяющие запросы принимаются только с `Content-Type: application/json` (иначе 415), тело до 100 КБ. Прокси `/v1` проверяет `Origin` у изменяющих запросов и пересылает в API только cookie сессии.
+- Ошибки — коды из `API_ERRORS` (`not_found` → 404, `forbidden` → 403, `slot_taken` → 409 и т. д.); web переводит их на язык интерфейса.
+
+## Модули
+
+| Модуль | Маршруты |
 | --- | --- |
-| Identity and staff | `/auth/*`, `/staff` |
-| CRM | `/clients`, `/patients` |
-| Medical records | `POST /patients/:id/records` |
-| Vaccinations | `POST /patients/:id/vaccinations`, `GET /vaccinations/due` |
-| Calendar and visit board | `/appointments`, `PATCH /appointments/:id` |
-| Inventory | `/inventory`, `POST /inventory/:id/movements` |
-| Subscription billing | `/billing/subscription` |
-| Payments | `POST /invoices`, `POST /invoices/:id/pay`, `POST /invoices/:id/void` |
-| PRRO | `POST /invoices/:id/fiscal` |
-| Notifications | `/notifications`, `POST /notifications/:id/dispatch` |
-| Diagnostics | `POST /patients/:id/studies` |
-| BI | `GET /bi/overview` |
-| Public booking | `GET /public/clinics/:slug`, `POST /public/clinics/:slug/appointments` |
+| Вход и сотрудники | `/auth/register`, `/auth/login`, `/auth/logout`, `/auth/logout-all`, `/auth/me`, `/auth/clinic`, `/staff` |
+| CRM | `/clients`, `/clients/:id`, `/patients`, `/patients/:id` (GET, POST, PATCH, DELETE = архив) |
+| Медкарта | `POST /patients/:id/records` |
+| Прививки | `POST /patients/:id/vaccinations`, `GET /vaccinations/due` |
+| Расписание | `GET/POST /appointments`, `PATCH /appointments/:id` |
+| Склад | `/inventory`, `POST /inventory/:id/movements`, `DELETE /inventory/:id` |
+| Счета владельцам | `GET/POST /invoices`, `POST /invoices/:id/pay`, `POST /invoices/:id/void` |
+| ПРРО | `POST /invoices/:id/fiscal` |
+| Уведомления | `/notifications`, `POST /notifications/:id/dispatch` |
+| Диагностика | `POST /patients/:id/studies` |
+| Отчёты и журнал | `GET /bi/overview`, `GET /audit` |
+| Онлайн-запись | `GET /public/clinics/:slug`, `POST /public/clinics/:slug/appointments` |
 
-`GET /plugins` lists the adapter ids. Prices are fixed per clinic: trial 0, basic 500 UAH, pro 1000 UAH (`PLAN_PRICE_KOP` in kopiykas).
+- **Счета.** Строки счёта в копейках, оплата фиксируется способом `cash`, `card` или `transfer` (кто и когда принял). Онлайн-эквайринг не подключён. Оплаченный счёт можно фискализировать, неоплаченный — аннулировать.
+- **ПРРО и уведомления.** Адаптеры (`checkbox`, `prro_ua`; `telegram`, `sms`, `email`, `push`) формируют подготовленный запрос провайдеру, но в сеть не отправляют; интерфейс честно показывает статус «подготовлено».
+- **Расписание.** Время передаётся как ISO-момент с часовым поясом (без зоны — 400). Создание и перенос визита берут advisory lock клиники и проверяют пересечения по врачу и пациенту; конфликт — 409 `slot_taken`.
+- **Онлайн-запись.** Требует телефон, переиспользует клиента по телефону и пациента по имени, проверяет пересечения и лимиты.
+- **Журнал действий.** `AuditLog` пишется только приложением (append-only): сотрудники, CRM, медкарта, прививки, исследования, визиты, склад, счета, оплаты, фискализация, уведомления. Входы в систему пока не журналируются.
+- **Архив.** Клиенты, пациенты и позиции склада не удаляются, а архивируются (`archivedAt`).
 
-Payment adapters are `stripe`, `liqpay`, and `monobank`. Fiscal adapters are `checkbox` and `prro_ua`. Notification channels are `telegram`, `sms` (TurboSMS-shaped payload), `email`, and `push`. Diagnostic sources are `manual` (DICOM or image file name) and `generic_analyzer`.
+## Web
 
-Adapters build the provider payload and a signature from `STRIPE_SECRET`, `LIQPAY_PRIVATE_KEY`, or `MONOBANK_TOKEN` when those variables exist. Otherwise they sign with the local development key. They do not call the provider network. A paid subscription invoice updates `Tenant.plan`.
-
-Public booking resolves the clinic with `public_clinic_by_slug`, then creates the client, patient, and appointment inside `withTenant`. The web page is `/[locale]/book/[slug]`.
-
-Workspace pages live under `/[locale]/app`. The calendar page is a three-column board (`scheduled`, `done`, `cancelled`). Moving a card sends `PATCH /appointments/:id` with `{ status }`. Every workspace page has a print control. Print CSS hides the navigation and the forms, so the visit board, invoice list, and report cards can be printed as clinic forms.
-
-`GET /bi/overview` returns clinic counters (clients, patients, low stock, due vaccinations, paid revenue in kopiykas, scheduled visits). The reports page renders those counters as cards.
-
-## Responsive and High-Resolution (2K+) Layout
-
-Workspace CSS lives in `apps/web/src/app/workspace.css`.
-- Below 640px the header wraps and the visit board is one column.
-- From 640px the board is two columns.
-- From 1024px the section links sit in a left sidebar and the board is three columns.
-- From 1536px the main area uses wider padding so the three visit columns stay visible on a 2K display.
+- Страницы рабочего места в `src/app/[locale]/app/*` — серверные обёртки (метаданные, проверка сессии), экраны — в `src/screens/*`.
+- Общие компоненты (`src/components/ui.tsx`): тосты, подтверждения, модальные окна на `<dialog>`, поиск-выбор связанных записей (`EntityPicker`), вкладки, состояния загрузки/пусто/ошибка.
+- Форматирование через `Intl` (`src/lib/format.ts`): даты и время в часовом поясе браузера, суммы в гривнах. Все строки и значения перечислений — в `src/i18n/messages.ts`; тест проверяет, что словари `uk` и `en` совпадают по ключам.
+- Навигация: боковое меню от 1024 px, выдвижное меню на мобильных, активный пункт с `aria-current`, переключатель языка, skip-link. Стили печати скрывают навигацию и формы.
