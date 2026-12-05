@@ -1,11 +1,9 @@
-import { isLocale } from "@vetsync/shared";
-import { notFound } from "next/navigation";
-import { ClinicScreen } from "../../screen";
+import { PatientCardScreen } from "@/screens/patient-card";
+import { pageMeta } from "@/lib/meta";
 
-export default async function Page({ params }: { params: Promise<{ locale: string; id: string }> }) {
-  const { locale, id } = await params;
-  if (!isLocale(locale)) {
-    notFound();
-  }
-  return <ClinicScreen locale={locale} screen="patient" patientId={id} />;
+export const generateMetadata = pageMeta("patient");
+
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return <PatientCardScreen id={id} />;
 }

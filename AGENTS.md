@@ -4,7 +4,7 @@ Precedence: user message + system harness > this file > improvisation.
 
 Code and comments: **English**. UI strings: Ukrainian and English via `apps/web/src/i18n`. File writes: **UTF-8**.
 
-Product decisions live in `.grill/vetsync-saas-platform.md`. Do not revive the Express/Mongoose stack or the `pendingApproval` grill.
+Product decisions live in `.agents/plans/1_vetsync-saas-platform.md`. VetSync is free: no subscriptions, tariffs, or trials. Do not revive the Express/Mongoose stack or the `pendingApproval` grill.
 
 ## Plan vs execute
 

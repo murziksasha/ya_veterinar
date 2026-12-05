@@ -1,7 +1,10 @@
 import { isLocale } from "@vetsync/shared";
 import { notFound } from "next/navigation";
 import { t } from "@/i18n/messages";
+import { pageMeta } from "@/lib/meta";
 import { AuthForm } from "../auth-form";
+
+export const generateMetadata = pageMeta("register");
 
 export default async function RegisterPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
