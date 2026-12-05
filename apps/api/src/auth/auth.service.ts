@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from "@nestjs/common";
-import type { AuthUser, StaffRole } from "@vetsync/shared";
+import type { AuthUser, PublicClinicDto, StaffRole } from "@vetsync/shared";
 import { isStaffRole } from "@vetsync/shared";
 import { Prisma, type StaffRole as PrismaStaffRole } from "@prisma/client";
 import { randomUUID } from "crypto";
@@ -67,6 +67,13 @@ export class AuthService {
     } catch (error) {
       rethrowPrisma(error);
     }
+  }
+
+  clinic(actor: AuthUser): Promise<PublicClinicDto> {
+    return this.prisma.withTenant(actor.tenantId, async (tx) => {
+      const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { name: true, slug: true } });
+      return tenant;
+    });
   }
 
   async login(body: unknown, meta: SessionMeta): Promise<{ user: AuthUser; token: string }> {

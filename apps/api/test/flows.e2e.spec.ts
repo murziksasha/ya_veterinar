@@ -34,9 +34,10 @@ describe("clinic flows", () => {
       expect((await http().post("/auth/login").set("X-Forwarded-For", ip).send({ email: owner.user.email, password: "x" })).status).toBe(400);
     });
 
-    it("transliterates the clinic slug", async () => {
+    it("transliterates the clinic slug and exposes it to staff", async () => {
       const slug = await clinicSlug(owner.user.tenantId);
       expect(slug).toMatch(/^vetklinika-flou-[0-9a-f]{6}$/);
+      expect((await owner.get("/auth/clinic")).body).toEqual({ name: "Ветклініка Флоу", slug });
     });
 
     it("validates staff input and duplicate staff emails", async () => {

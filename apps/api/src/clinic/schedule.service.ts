@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import type { Prisma } from "@prisma/client";
 import { APPOINTMENT_STATUSES, isOneOf, type AuthUser } from "@vetsync/shared";
 import { PrismaService } from "../prisma/prisma.service";
+import { AuditService } from "./audit.service";
 import { requireActivePatient } from "./crm.service";
 import { parseDate, parseInstant, recordOf, text } from "./text";
 
@@ -53,7 +54,10 @@ export async function assertSlotFree(
 
 @Injectable()
 export class ScheduleService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   listAppointments(actor: AuthUser, fromRaw: unknown, toRaw: unknown, staffRaw: unknown) {
     const from = parseDate(fromRaw, false);
@@ -84,10 +88,12 @@ export class ScheduleService {
       await requireActivePatient(tx, patientId);
       await this.requireStaff(tx, staffId);
       await assertSlotFree(tx, actor.tenantId, { patientId, staffId, start, end });
-      return tx.appointment.create({
+      const appointment = await tx.appointment.create({
         data: { tenantId: actor.tenantId, patientId, staffId, start, end, note, source: "clinic" },
         include: APPOINTMENT_INCLUDE,
       });
+      await this.audit.log(tx, actor, "appointment.create", "Appointment", appointment.id);
+      return appointment;
     });
   }
 
@@ -112,11 +118,13 @@ export class ScheduleService {
       if (nextStatus === "scheduled") {
         await assertSlotFree(tx, actor.tenantId, { patientId: row.patientId, staffId, start, end, ignoreId: id });
       }
-      return tx.appointment.update({
+      const appointment = await tx.appointment.update({
         where: { id },
         data: { status: nextStatus, start, end, staffId, ...("note" in input ? { note: text(input.note, 300) } : {}) },
         include: APPOINTMENT_INCLUDE,
       });
+      await this.audit.log(tx, actor, "appointment.update", "Appointment", id);
+      return appointment;
     });
   }
 

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Post, Req, Res, UseGuards } from "@nestjs/common";
-import type { AuthUser } from "@vetsync/shared";
+import type { AuthUser, PublicClinicDto } from "@vetsync/shared";
 import { clientIp, header, type HttpRequest } from "../common/http";
 import { RULES, RateLimit } from "../common/rate-limit";
 import { AuthService } from "./auth.service";
@@ -66,5 +66,12 @@ export class AuthController {
   @UseGuards(AuthGuard)
   me(@CurrentUser() user: AuthUser): AuthUser {
     return user;
+  }
+
+  /** The caller's clinic: name and the public booking slug. */
+  @Get("clinic")
+  @UseGuards(AuthGuard)
+  clinic(@CurrentUser() user: AuthUser): Promise<PublicClinicDto> {
+    return this.auth.clinic(user);
   }
 }

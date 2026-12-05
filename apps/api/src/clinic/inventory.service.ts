@@ -30,9 +30,11 @@ export class InventoryService {
       unit: requiredText(input.unit, 20),
       threshold: optionalInt(input.threshold ?? 0, 0, 1_000_000),
     };
-    return this.prisma.withTenant(actor.tenantId, (tx) =>
-      tx.inventoryItem.create({ data: { tenantId: actor.tenantId, ...data } }),
-    );
+    return this.prisma.withTenant(actor.tenantId, async (tx) => {
+      const item = await tx.inventoryItem.create({ data: { tenantId: actor.tenantId, ...data } });
+      await this.audit.log(tx, actor, "inventory.create", "InventoryItem", item.id);
+      return item;
+    });
   }
 
   moveStock(actor: AuthUser, itemId: string, body: unknown) {
