@@ -1,5 +1,18 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalPassThroughEnv": [
+    "DATABASE_URL",
+    "DIRECT_URL",
+    "APP_DB_PASSWORD",
+    "SESSION_SECRET",
+    "API_PORT",
+    "API_PROXY_TARGET",
+    "WEB_ORIGIN",
+    "COOKIE_SECURE",
+    "TRUST_PROXY",
+    "TRUSTED_PROXY_HOPS"
+  ],
+  "agentGuidance": false,
   "tasks": {
     "build": {
       "dependsOn": [
@@ -26,6 +39,5 @@
       "cache": false
     },
     "lint": {}
-  },
-  "agentGuidance": false
+  }
 }
