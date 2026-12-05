@@ -14,15 +14,19 @@ FROM node:22-bookworm-slim AS api
 RUN apt-get update && apt-get install -y openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=build /app /app
+COPY --from=build --chown=node:node /app /app
 WORKDIR /app/apps/api
+USER node
 EXPOSE 4000
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main.js"]
+# Migrations run in the separate `migrate` service (npm run db:migrate), not on every start.
+CMD ["node", "dist/main.js"]
 
 FROM node:22-bookworm-slim AS web
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=build /app /app
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY --from=build --chown=node:node /app /app
 WORKDIR /app/apps/web
+USER node
 EXPOSE 3000
 CMD ["npx", "next", "start", "--hostname", "0.0.0.0", "--port", "3000"]

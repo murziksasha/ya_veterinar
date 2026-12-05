@@ -1,12 +1,16 @@
+# Secrets come from .env next to this file (copy .env.example and fill it in).
+# Compose refuses to start when a required value is missing.
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: vetsync
-      POSTGRES_PASSWORD: vetsync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: vetsync
+    # Reachable only from this machine. Remove the mapping entirely on a server.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -15,32 +19,63 @@ services:
       timeout: 5s
       retries: 10
 
+  # One-shot: applies migrations and sets the application role password, then exits.
+  migrate:
+    build:
+      context: .
+      target: api
+    command: ["npm", "run", "db:migrate"]
+    environment:
+      DATABASE_URL: postgresql://vetsync_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}@postgres:5432/vetsync?schema=public
+      DIRECT_URL: postgresql://vetsync:${POSTGRES_PASSWORD}@postgres:5432/vetsync?schema=public
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   api:
     build:
       context: .
       target: api
+    restart: unless-stopped
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
     environment:
-      DATABASE_URL: postgresql://vetsync_app:vetsync@postgres:5432/vetsync?schema=public
-      DIRECT_URL: postgresql://vetsync:vetsync@postgres:5432/vetsync?schema=public
+      DATABASE_URL: postgresql://vetsync_app:${APP_DB_PASSWORD}@postgres:5432/vetsync?schema=public
       API_PORT: "4000"
-      WEB_ORIGIN: http://localhost:3000
-      SESSION_SECRET: dev-only-change-me
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env (openssl rand -base64 48)}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   web:
     build:
       context: .
       target: web
+    restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${WEB_PORT:-3000}:3000"
     environment:
       API_PROXY_TARGET: http://api:4000
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/uk').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
 volumes:
   pgdata:
