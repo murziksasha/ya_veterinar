@@ -1,38 +1,63 @@
-import { Body, Controller, Get, HttpCode, Post, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Post, Req, Res, UseGuards } from "@nestjs/common";
 import type { AuthUser } from "@vetsync/shared";
+import { clientIp, header, type HttpRequest } from "../common/http";
+import { RULES, RateLimit } from "../common/rate-limit";
 import { AuthService } from "./auth.service";
 import { AuthGuard } from "./auth.guard";
 import { CurrentUser } from "./current-user";
-import { clearSessionCookie, issueSession, setSessionCookie } from "./session";
+import { clearSessionCookie, readSession, sessionCookieHeader, setSessionCookie } from "./session";
+
+type CookieRes = { setHeader(name: string, value: string): void };
+
+function meta(request: HttpRequest) {
+  return { ip: clientIp(request), userAgent: header(request, "user-agent") };
+}
 
 @Controller("auth")
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   @Post("register")
+  @RateLimit(RULES.register)
   async register(
     @Body() body: unknown,
-    @Res({ passthrough: true }) res: { setHeader(name: string, value: string): void },
+    @Req() request: HttpRequest,
+    @Res({ passthrough: true }) res: CookieRes,
   ): Promise<AuthUser> {
-    const user = await this.auth.register(body);
-    setSessionCookie(res, issueSession(user.id, user.tenantId));
+    const { user, token } = await this.auth.register(body, meta(request));
+    setSessionCookie(res, token);
     return user;
   }
 
   @Post("login")
   @HttpCode(200)
+  @RateLimit(RULES.login)
   async login(
     @Body() body: unknown,
-    @Res({ passthrough: true }) res: { setHeader(name: string, value: string): void },
+    @Req() request: HttpRequest,
+    @Res({ passthrough: true }) res: CookieRes,
   ): Promise<AuthUser> {
-    const user = await this.auth.login(body);
-    setSessionCookie(res, issueSession(user.id, user.tenantId));
+    const { user, token } = await this.auth.login(body, meta(request));
+    setSessionCookie(res, token);
     return user;
   }
 
   @Post("logout")
   @HttpCode(200)
-  logout(@Res({ passthrough: true }) res: { setHeader(name: string, value: string): void }): { ok: true } {
+  async logout(
+    @Req() request: HttpRequest & { headers: { cookie?: string } },
+    @Res({ passthrough: true }) res: CookieRes,
+  ): Promise<{ ok: true }> {
+    await this.auth.logout(readSession(sessionCookieHeader(request.headers.cookie)));
+    clearSessionCookie(res);
+    return { ok: true };
+  }
+
+  @Post("logout-all")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async logoutAll(@CurrentUser() user: AuthUser, @Res({ passthrough: true }) res: CookieRes): Promise<{ ok: true }> {
+    await this.auth.logoutAll(user);
     clearSessionCookie(res);
     return { ok: true };
   }

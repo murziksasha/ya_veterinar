@@ -1,13 +1,16 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { AppModule } from "./app.module";
+import { configureApp } from "./app.setup";
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule);
-  const origin = process.env.WEB_ORIGIN ?? "http://localhost:3000";
-  app.enableCors({ origin, credentials: true });
-  const port = Number(process.env.API_PORT ?? 4000);
-  await app.listen(port);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
+  configureApp(app);
+  await app.listen(Number(process.env.API_PORT ?? 4000));
 }
 
-void bootstrap();
+bootstrap().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});
